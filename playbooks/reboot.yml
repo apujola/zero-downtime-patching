@@ -6,6 +6,8 @@
   tasks:
     - name: Wait until the cluster is whole
       ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
+      vars:
+        wait_nodes: "{{ groups['k3s_servers'] }}"
 
     - name: Reboot
       ansible.builtin.reboot:
@@ -16,3 +18,5 @@
   tasks:
     - name: Wait until the cluster is whole
       ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
+      vars:
+        wait_nodes: "{{ groups['k3s_servers'] }}"

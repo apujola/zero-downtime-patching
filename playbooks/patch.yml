@@ -1,17 +1,70 @@
 # The "after" case. If a step fails, Ansible stops before the next node and
-# this one stays out of HAProxy.
+# this one stays out of HAProxy. Running it again starts with that node, once
+# the others are healthy.
+- name: Decide the order
+  hosts: localhost
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Ask HAProxy which nodes are out
+      ansible.builtin.shell:
+        cmd: set -o pipefail; echo "show stat" | nc -N -U /run/haproxy/admin.sock | grep -E '^(app|api),n[0-9]'
+        executable: /bin/bash
+      delegate_to: "{{ groups['loadbalancer'] | first }}"
+      become: true
+      register: patch_stat
+      changed_when: false
+
+    - name: Ask Kubernetes which nodes are cordoned
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ lab_kubeconfig }}"
+        kind: Node
+      register: patch_nodes
+
+    - name: Find the node that an earlier run left out
+      vars:
+        in_maintenance: >-
+          {{ patch_stat.stdout_lines | select('search', ',(MAINT|DRAIN)')
+             | map('split', ',') | map(attribute=1) }}
+        cordoned: >-
+          {{ patch_nodes.resources | selectattr('spec.unschedulable', 'defined')
+             | map(attribute='metadata.name') }}
+      ansible.builtin.set_fact:
+        patch_left_out: "{{ patch_left_out | default([]) + [item] }}"
+      when: item in in_maintenance or hostvars[item].ansible_host in cordoned
+      loop: "{{ groups['k3s_servers'] }}"
+
+    - name: Stop if more than one node is out
+      ansible.builtin.assert:
+        that: patch_left_out | default([]) | length <= 1
+        fail_msg: "Bring back all but one of these nodes by hand: {{ patch_left_out | default([]) | join(', ') }}"
+
+    # Not with the union filter, which does not keep the order.
+    - name: Put that node first
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: patch_order
+        patch_was_left_out: "{{ item in patch_left_out | default([]) }}"
+      loop: "{{ patch_left_out | default([]) + (groups['k3s_servers'] | reject('in', patch_left_out | default([]))) }}"
+      changed_when: false
+
 - name: Patch one node at a time without dropping requests
-  hosts: k3s_servers
+  hosts: patch_order
   become: true
   serial: 1
+  any_errors_fatal: true
+  vars:
+    patch_api_retries: 60
   tasks:
-    - name: Wait until the cluster is whole
+    - name: Wait until the cluster is whole, apart from a node already out
       ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
+      vars:
+        wait_nodes: "{{ groups['k3s_servers'] | reject('in', [inventory_hostname] if patch_was_left_out else []) }}"
 
-    - name: Take the node out of HAProxy once its connections finish
+    - name: Take the application out of HAProxy once its requests finish
       community.general.haproxy:
         socket: /run/haproxy/admin.sock
-        backend: "{{ item }}"
+        backend: app
         host: "{{ inventory_hostname }}"
         state: disabled
         drain: true
@@ -19,7 +72,25 @@
         wait_interval: 1
         wait_retries: 60
         fail_on_not_found: true
-      loop: [app, api]
+      # A node in maintenance has no connections left to wait for.
+      when: wait_stat.stdout_lines | select('search', '^app,' ~ inventory_hostname ~ ',.*,MAINT') | length == 0
+      delegate_to: "{{ groups['loadbalancer'] | first }}"
+
+    # The k3s servers that joined through HAProxy keep that connection open for
+    # as long as they run, so waiting for it never ends. The module puts the node
+    # in maintenance first and closes the connections after, so they reconnect to
+    # another node.
+    - name: Take the Kubernetes API out of HAProxy
+      community.general.haproxy:
+        socket: /run/haproxy/admin.sock
+        backend: api
+        host: "{{ inventory_hostname }}"
+        state: disabled
+        shutdown_sessions: true
+        wait: true
+        wait_interval: 1
+        wait_retries: 60
+        fail_on_not_found: true
       delegate_to: "{{ groups['loadbalancer'] | first }}"
 
     - name: Move the application to other nodes
@@ -53,7 +124,7 @@
       ansible.builtin.command: k3s kubectl get --raw /readyz
       register: patch_api
       until: patch_api.rc == 0
-      retries: 60
+      retries: "{{ patch_api_retries }}"
       delay: 5
       changed_when: false
 
@@ -85,3 +156,14 @@
         fail_on_not_found: true
       loop: [app, api]
       delegate_to: "{{ groups['loadbalancer'] | first }}"
+
+# Every node is checked before the next one starts, so without this nobody
+# would check the last one.
+- name: Check the cluster after the last node
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Wait until the cluster is whole
+      ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
+      vars:
+        wait_nodes: "{{ groups['k3s_servers'] }}"

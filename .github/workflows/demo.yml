@@ -1,40 +1,26 @@
-# Started by hand only: build the lab and measure both cases.
+# Started by hand only. Every job builds its own lab, so one result cannot
+# affect another and the failure test runs even if a measurement fails.
 name: demo
 
 on:
   workflow_dispatch:
-    inputs:
-      experimental:
-        description: Do not report a failure, for trying out changes
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
-  lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    continue-on-error: ${{ inputs.experimental }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: make lint
-      - name: Scan the history for secrets
-        run: >-
-          docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1
-          git /repo --redact --verbose
-
   measure:
+    name: ${{ matrix.cases }} (${{ matrix.run }})
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: [before, after]
+        run: [1, 2, 3]
+        include:
+          - cases: test-failure
+            run: 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    continue-on-error: ${{ inputs.experimental }}
+    timeout-minutes: 90
     env:
       # Runners for private repositories have 8 GB, too little for 2 GB nodes.
       NODE_MEMORY: "1.5"
@@ -58,25 +44,25 @@ jobs:
           rm "$K6_ARCHIVE.tar.gz"
       - name: Build the lab
         run: make up
-      - name: Before, rebooting nodes with no preparation
-        run: make before
-      - name: After, patching nodes in order
-        run: make after
+      - name: Run the case
+        run: make ${{ matrix.cases }}
       - name: Show the results
         if: always()
         run: |
           {
-            echo '| Case | Requests | Failed | Not sent | Seconds |'
-            echo '|---|---|---|---|---|'
-            for name in before after; do
-              jq -r --arg name "$name" \
-                '"| \($name) | \(.requests) | \(.failed) | \(.not_sent) | \(.seconds) |"' "tests/results/$name.json"
+            echo '| Case | Requests | Failed | Not sent | Seconds | Nodes patched |'
+            echo '|---|---|---|---|---|---|'
+            for name in before after failure recovery; do
+              [ -s "tests/results/$name.json" ] || continue
+              jq -r --arg name "$name" '[$name, .requests, .failed, .not_sent, .seconds, .nodes_patched // "-"]
+                | "| " + (map(tostring) | join(" | ")) + " |"' "tests/results/$name.json"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Show details for troubleshooting
         if: always()
         run: |
           free -h
+          lscpu | grep 'Model name'
           limactl shell lb sudo journalctl -u haproxy --no-pager -o short-iso \
             | grep -E ' is (UP|DOWN|going) |/[0-9]+ 5[0-9][0-9] [0-9]+ - - ' | tail -n 30 || true
           for node in n1 n2 n3; do

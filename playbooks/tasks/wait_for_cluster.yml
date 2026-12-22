@@ -1,4 +1,5 @@
-- name: Wait until HAProxy sends traffic to every node
+# Checks every node in wait_nodes, and all of the application.
+- name: Wait until HAProxy sends traffic to these nodes
   ansible.builtin.shell:
     cmd: set -o pipefail; echo "show stat" | nc -N -U /run/haproxy/admin.sock | grep -E '^(app|api),n[0-9]'
     executable: /bin/bash
@@ -6,20 +7,46 @@
   become: true
   register: wait_stat
   changed_when: false
-  until: wait_stat.stdout_lines | select('search', ',UP,') | length == 2 * groups['k3s_servers'] | length
+  until: >-
+    wait_stat.stdout_lines
+    | select('search', '^(app|api),(' ~ wait_nodes | join('|') ~ '),.*,UP,')
+    | length == 2 * wait_nodes | length
   retries: 60
   delay: 5
 
-- name: Wait until every node is ready
+- name: Wait until each of these nodes is ready
   kubernetes.core.k8s_info:
     kubeconfig: "{{ lab_kubeconfig }}"
     kind: Node
+    name: "{{ hostvars[item].ansible_host }}"
     wait: true
     wait_condition:
       type: Ready
     wait_timeout: 300
+  loop: "{{ wait_nodes }}"
   delegate_to: localhost
   become: false
+  register: wait_ready
+
+- name: Check that these nodes accept new pods
+  ansible.builtin.assert:
+    that: not item.resources[0].spec.unschedulable | default(false)
+    fail_msg: "{{ item.item }} is still cordoned"
+    quiet: true
+  loop: "{{ wait_ready.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Wait until the Kubernetes API is healthy on each of these nodes
+  ansible.builtin.command: k3s kubectl get --raw /readyz
+  loop: "{{ wait_nodes }}"
+  delegate_to: "{{ item }}"
+  become: true
+  register: wait_api
+  changed_when: false
+  until: wait_api.rc == 0
+  retries: 60
+  delay: 5
 
 - name: Wait until every replica of the application is available
   kubernetes.core.k8s_info:
@@ -31,5 +58,28 @@
   become: false
   register: wait_app
   until: wait_app.resources[0].status.availableReplicas | default(0) == wait_app.resources[0].spec.replicas
+  retries: 60
+  delay: 5
+
+# After an abrupt reboot Kubernetes still shows the old pods as available for a
+# while, so ask each replica directly, from each node.
+- name: Wait until every replica answers from each of these nodes
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      replicas=$(k3s kubectl get endpointslices --namespace demo \
+        --selector kubernetes.io/service-name=podinfo \
+        --output jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.addresses[0]}{" "}{end}') || exit 1
+      [ "$(wc -w <<< "$replicas")" -eq {{ wait_app.resources[0].spec.replicas }} ] || exit 1
+      for ip in $replicas; do
+        curl --fail --silent --show-error --max-time 2 --output /dev/null "http://$ip:9898/readyz" || exit 1
+      done
+    executable: /bin/bash
+  loop: "{{ wait_nodes }}"
+  delegate_to: "{{ item }}"
+  become: true
+  register: wait_replicas
+  changed_when: false
+  until: wait_replicas.rc == 0
   retries: 60
   delay: 5
