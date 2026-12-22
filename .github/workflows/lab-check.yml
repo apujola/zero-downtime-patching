@@ -1,0 +1,64 @@
+name: lab-check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/lab-check.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  virtual-machines:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SNAPSHOT: 20261201T000000Z
+    steps:
+      - name: Show runner resources
+        run: |
+          nproc
+          free -h
+          df -h /
+          ls -l /dev/kvm
+      - uses: lima-vm/lima-actions/setup@55627e31b78637bf254a8b2a14da8ea7d12564e5  # v1.1.0
+        with:
+          version: v2.3.1
+      - name: Start the four machines
+        run: |
+          start() {
+            limactl start --tty=false --name="$1" --cpus="$2" --memory="$3" --disk=10 \
+              --network=lima:user-v2 --mount-none template:ubuntu-24.04
+          }
+          start lb 1 1
+          for node in n1 n2 n3; do start "$node" 2 2; done
+          limactl list
+      - name: Reach every node by name
+        run: |
+          for node in n1 n2 n3; do
+            limactl shell lb ping -c 2 "lima-$node.internal"
+          done
+      - name: Reboot a node and reach it again
+        run: |
+          before=$(limactl shell n1 cat /proc/sys/kernel/random/boot_id)
+          limactl shell n1 sudo systemctl reboot || true
+          for _ in $(seq 60); do
+            sleep 5
+            after=$(limactl shell n1 cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
+            if [ -n "$after" ] && [ "$after" != "$before" ]; then break; fi
+          done
+          test -n "$after"
+          test "$after" != "$before"
+          limactl shell lb ping -c 2 lima-n1.internal
+      - name: Install packages from a fixed date
+        run: |
+          limactl shell n1 sudo apt-get update --snapshot "$SNAPSHOT"
+          limactl shell n1 apt-get --simulate upgrade --snapshot "$SNAPSHOT" | tail -n 5
+          limactl shell n1 apt-cache policy openssl
+      - name: Show resources with everything running
+        if: always()
+        run: |
+          free -h
+          df -h /
+          uptime
