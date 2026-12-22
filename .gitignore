@@ -1,0 +1,10 @@
+.DS_Store
+.venv/
+__pycache__/
+*.retry
+*.log
+.env
+kubeconfig*
+*.pem
+*.key
+DESIGN.md
