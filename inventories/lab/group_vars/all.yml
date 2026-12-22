@@ -1,5 +1,5 @@
 lima_home: "{{ lookup('ansible.builtin.env', 'LIMA_HOME') or lookup('ansible.builtin.env', 'HOME') ~ '/.lima' }}"
-lab_kubeconfig: "{{ inventory_dir }}/../../kubeconfig"
+lab_kubeconfig: "{{ playbook_dir }}/../kubeconfig"
 api_port: 6443
 app_port: 8080
 app_node_port: 30080
