@@ -60,3 +60,26 @@
   until: wait_app.resources[0].status.availableReplicas | default(0) == wait_app.resources[0].spec.replicas
   retries: 60
   delay: 5
+
+# After an abrupt reboot Kubernetes still shows the old pods as available for a
+# while, so ask each replica directly, from each node.
+- name: Wait until every replica answers from each of these nodes
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      replicas=$(k3s kubectl get endpointslices --namespace demo \
+        --selector kubernetes.io/service-name=podinfo \
+        --output jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.addresses[0]}{" "}{end}') || exit 1
+      [ "$(wc -w <<< "$replicas")" -eq {{ wait_app.resources[0].spec.replicas }} ] || exit 1
+      for ip in $replicas; do
+        curl --fail --silent --show-error --max-time 2 --output /dev/null "http://$ip:9898/readyz" || exit 1
+      done
+    executable: /bin/bash
+  loop: "{{ wait_nodes }}"
+  delegate_to: "{{ item }}"
+  become: true
+  register: wait_replicas
+  changed_when: false
+  until: wait_replicas.rc == 0
+  retries: 60
+  delay: 5
