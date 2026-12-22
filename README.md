@@ -41,7 +41,7 @@ You need [Lima](https://lima-vm.io) 2.0 or newer, k6, jq, Python 3.13 or newer, 
 make up            # create four virtual machines, install everything and check it
 make before        # reboot the nodes with no preparation
 make down up       # start again with a new lab
-make after         # patch the nodes in order; fails if any request is lost
+make after         # patch the nodes in order; fails if a request is lost or a node is not patched
 make test-failure  # one node does not come back, is repaired, and the run continues
 make down          # delete the machines
 ```
@@ -52,13 +52,18 @@ All the results come from GitHub runners. The lab has not been tried on macOS ye
 
 ## What went wrong
 
+**The patching only worked after `before`.** With a new lab for each case, [all three `after` runs stopped at the first node](https://github.com/apujola/zero-downtime-patching/actions/runs/51107606131). They lost no requests, but patched nothing.
+
+- The playbook waited for every connection through HAProxy to close. `n2` and `n3` join the cluster through HAProxy, and [each keeps that connection open](https://github.com/apujola/zero-downtime-patching/actions/runs/51114172068), so the wait never ended.
+- Until then, every `after` had run in the same lab as `before`. Its abrupt reboots had already closed those connections, which hid the problem.
+- The playbook now waits for the application only. For the API, it puts the node in maintenance and then closes the connections, so they reconnect to another node.
+- `make after` also checks now that the run patched and rebooted all three nodes. Losing no requests is not enough.
+
 **One lost request in 26,205.** The first strict `after` run failed because of [a single request](https://github.com/apujola/zero-downtime-patching/actions/runs/51091471017), nine seconds before the patching began.
 
 - The first theory was that Kubernetes still listed a replica that had stopped answering. That does happen for about 45 seconds after an abrupt reboot, and the cluster check now covers it. But [reproducing the failure](https://github.com/apujola/zero-downtime-patching/actions/runs/51101790673) showed that every replica was already answering when requests were lost.
 - [A packet capture](https://github.com/apujola/zero-downtime-patching/actions/runs/51107622815) found the cause. During an abrupt reboot, the other nodes remember connections to a replica that no longer exists. If HAProxy reuses the same source port soon after, the node sends the new connection to the old address, and nothing answers. Both requests lost in that capture matched one of those old entries.
 - It was left over from `before`, not caused by the patching. The original request was not captured, but it failed in the same way. Each case now runs in its own lab.
-
-**The patching only worked after `before`.** With a new lab for each case, [all three `after` runs stopped at the first node](https://github.com/apujola/zero-downtime-patching/actions/runs/51107606131). They lost no requests, but patched nothing. The playbook waited for every connection to close, and the Kubernetes API connections between nodes stay open. The reboots in `before` had been closing them, which hid the problem. The playbook now waits for the application only, and closes the API connections.
 
 ## Limits
 
