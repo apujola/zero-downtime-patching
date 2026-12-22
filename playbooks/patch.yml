@@ -53,6 +53,8 @@
   become: true
   serial: 1
   any_errors_fatal: true
+  vars:
+    patch_api_retries: 60
   tasks:
     - name: Wait until the cluster is whole, apart from a node already out
       ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
@@ -106,7 +108,7 @@
       ansible.builtin.command: k3s kubectl get --raw /readyz
       register: patch_api
       until: patch_api.rc == 0
-      retries: 60
+      retries: "{{ patch_api_retries }}"
       delay: 5
       changed_when: false
 

@@ -33,7 +33,7 @@ jobs:
 
   measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 90
     continue-on-error: ${{ inputs.experimental }}
     env:
       # Runners for private repositories have 8 GB, too little for 2 GB nodes.
@@ -62,13 +62,16 @@ jobs:
         run: make before
       - name: After, patching nodes in order
         run: make after
+      - name: One node does not come back
+        run: make test-failure
       - name: Show the results
         if: always()
         run: |
           {
             echo '| Case | Requests | Failed | Not sent | Seconds |'
             echo '|---|---|---|---|---|'
-            for name in before after; do
+            for name in before after failure recovery; do
+              [ -s "tests/results/$name.json" ] || continue
               jq -r --arg name "$name" \
                 '"| \($name) | \(.requests) | \(.failed) | \(.not_sent) | \(.seconds) |"' "tests/results/$name.json"
             done
