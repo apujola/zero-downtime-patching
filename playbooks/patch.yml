@@ -61,10 +61,10 @@
       vars:
         wait_nodes: "{{ groups['k3s_servers'] | reject('in', [inventory_hostname] if patch_was_left_out else []) }}"
 
-    - name: Take the node out of HAProxy once its connections finish
+    - name: Take the application out of HAProxy once its requests finish
       community.general.haproxy:
         socket: /run/haproxy/admin.sock
-        backend: "{{ item }}"
+        backend: app
         host: "{{ inventory_hostname }}"
         state: disabled
         drain: true
@@ -72,9 +72,23 @@
         wait_interval: 1
         wait_retries: 60
         fail_on_not_found: true
-      loop: [app, api]
       # A node in maintenance has no connections left to wait for.
-      when: wait_stat.stdout_lines | select('search', '^' ~ item ~ ',' ~ inventory_hostname ~ ',.*,MAINT') | length == 0
+      when: wait_stat.stdout_lines | select('search', '^app,' ~ inventory_hostname ~ ',.*,MAINT') | length == 0
+      delegate_to: "{{ groups['loadbalancer'] | first }}"
+
+    # The nodes keep Kubernetes API connections open for as long as they run, so
+    # waiting for them never ends. Close them, and they reconnect elsewhere.
+    - name: Take the Kubernetes API out of HAProxy
+      community.general.haproxy:
+        socket: /run/haproxy/admin.sock
+        backend: api
+        host: "{{ inventory_hostname }}"
+        state: disabled
+        shutdown_sessions: true
+        wait: true
+        wait_interval: 1
+        wait_retries: 60
+        fail_on_not_found: true
       delegate_to: "{{ groups['loadbalancer'] | first }}"
 
     - name: Move the application to other nodes
