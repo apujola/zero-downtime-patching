@@ -1,0 +1,25 @@
+- name: Install HAProxy and the tool Ansible uses to reach its socket
+  ansible.builtin.apt:
+    name:
+      - haproxy
+      - netcat-openbsd
+    update_cache: true
+
+- name: Configure HAProxy
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: haproxy
+    mode: "0640"
+    validate: haproxy -c -f %s
+  notify: Reload HAProxy
+
+- name: Start HAProxy
+  ansible.builtin.systemd_service:
+    name: haproxy
+    state: started
+    enabled: true
+
+- name: Apply the configuration before the cluster needs it
+  ansible.builtin.meta: flush_handlers
