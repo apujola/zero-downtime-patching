@@ -1,0 +1,69 @@
+- name: Download k3s and check it against the published checksum
+  vars:
+    release_url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_server_version | urlencode }}"
+    asset: "{{ k3s_server_assets[ansible_facts['architecture']] }}"
+  ansible.builtin.get_url:
+    url: "{{ release_url }}/{{ asset.binary }}"
+    checksum: "sha256:{{ release_url }}/{{ asset.checksums }}"
+    dest: /usr/local/bin/k3s
+    owner: root
+    group: root
+    mode: "0755"
+  register: k3s_server_download
+  until: k3s_server_download is succeeded
+  retries: 3
+  delay: 5
+  notify: Restart k3s
+
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Read the join token from the first server
+  ansible.builtin.slurp:
+    src: /var/lib/rancher/k3s/server/token
+  delegate_to: "{{ k3s_server_first }}"
+  register: k3s_server_token
+  when: inventory_hostname != k3s_server_first
+  no_log: true
+
+- name: Configure k3s
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/rancher/k3s/config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart k3s
+
+- name: Install the service
+  ansible.builtin.template:
+    src: k3s.service.j2
+    dest: /etc/systemd/system/k3s.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart k3s
+
+- name: Apply configuration changes before moving on
+  ansible.builtin.meta: flush_handlers
+
+- name: Start k3s
+  ansible.builtin.systemd_service:
+    name: k3s
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Wait for this server to answer
+  ansible.builtin.command: k3s kubectl get --raw /readyz
+  register: k3s_server_ready
+  until: k3s_server_ready.rc == 0
+  retries: 30
+  delay: 5
+  changed_when: false

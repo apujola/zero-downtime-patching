@@ -1,0 +1,6 @@
+k3s_server_version: v1.37.4+k3s1
+k3s_server_endpoint: lima-lb.internal
+k3s_server_first: "{{ groups['k3s_servers'] | first }}"
+k3s_server_assets:
+  x86_64: {binary: k3s, checksums: sha256sum-amd64.txt}
+  aarch64: {binary: k3s-arm64, checksums: sha256sum-arm64.txt}
