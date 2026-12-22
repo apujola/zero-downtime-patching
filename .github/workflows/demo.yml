@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cases: [after, before after]
+        cases: [before, after]
         run: [1, 2, 3]
         include:
           - cases: test-failure
@@ -44,7 +44,7 @@ jobs:
           rm "$K6_ARCHIVE.tar.gz"
       - name: Build the lab
         run: make up
-      - name: Run the cases in order
+      - name: Run the case
         run: make ${{ matrix.cases }}
       - name: Show the results
         if: always()
