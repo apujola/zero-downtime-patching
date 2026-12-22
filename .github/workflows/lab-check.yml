@@ -12,7 +12,7 @@ permissions:
 jobs:
   virtual-machines:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       SNAPSHOT: 20261201T000000Z
     steps:
@@ -32,12 +32,14 @@ jobs:
               --network=lima:user-v2 --mount-none template:ubuntu-24.04
           }
           start lb 1 1
-          for node in n1 n2 n3; do start "$node" 2 2; done
+          pids=()
+          for node in n1 n2 n3; do start "$node" 2 2 & pids+=("$!"); done
+          for pid in "${pids[@]}"; do wait "$pid"; done
           limactl list
       - name: Reach every node by name
         run: |
           for node in n1 n2 n3; do
-            limactl shell lb ping -c 2 "lima-$node.internal"
+            limactl shell lb ping -n -c 2 "lima-$node.internal"
           done
       - name: Reboot a node and reach it again
         run: |
@@ -50,10 +52,15 @@ jobs:
           done
           test -n "$after"
           test "$after" != "$before"
-          limactl shell lb ping -c 2 lima-n1.internal
-      - name: Install packages from a fixed date
+          limactl shell lb ping -n -c 2 lima-n1.internal
+      - name: Read packages from a fixed date
+        timeout-minutes: 5
         run: |
-          limactl shell n1 sudo apt-get update --snapshot "$SNAPSHOT"
+          limactl shell n1 sudo sed -i 's/^Components:.*/Components: main restricted/' \
+            /etc/apt/sources.list.d/ubuntu.sources
+          limactl shell n1 sudo rm -f /etc/apt/apt.conf.d/50appstream /etc/apt/apt.conf.d/50command-not-found
+          echo 'Acquire::Languages "none";' | limactl shell n1 sudo tee /etc/apt/apt.conf.d/99lab
+          limactl shell n1 sudo apt-get update --error-on=any --snapshot "$SNAPSHOT"
           limactl shell n1 apt-get --simulate upgrade --snapshot "$SNAPSHOT" | tail -n 5
           limactl shell n1 apt-cache policy openssl
       - name: Show resources with everything running
