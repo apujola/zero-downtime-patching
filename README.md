@@ -18,7 +18,7 @@ make up      # create the machines, install everything and check it
 make down    # delete the machines
 ```
 
-You need [Lima](https://lima-vm.io) 2.0 or newer, Python 3.13 or newer, and about 7 GB of free memory. The lab is built from scratch on a GitHub runner with every change; it has not been tried on macOS yet.
+You need [Lima](https://lima-vm.io) 2.0 or newer, Python 3.13 or newer, and about 7 GB of free memory. The lab has been built from scratch on a GitHub runner; it has not been tried on macOS yet.
 
 ## Planned patching flow
 
