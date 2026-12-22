@@ -33,6 +33,12 @@
           wait_timeout: 180
       delegate_to: localhost
       become: false
+      # Two replicas can share this node, and the disruption budget only lets
+      # one go at a time. The module does not wait for that by itself.
+      register: patch_drain
+      until: patch_drain is succeeded
+      retries: 30
+      delay: 5
 
     - name: Install the pending patches
       ansible.builtin.apt:

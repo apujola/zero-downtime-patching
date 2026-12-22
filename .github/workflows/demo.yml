@@ -78,7 +78,7 @@ jobs:
         run: |
           free -h
           limactl shell lb sudo journalctl -u haproxy --no-pager -o short-iso \
-            | grep -E ' (is (UP|DOWN|going)|50[0-9]) ' | tail -n 60 || true
+            | grep -E ' is (UP|DOWN|going) |/[0-9]+ 5[0-9][0-9] [0-9]+ - - ' | tail -n 30 || true
           for node in n1 n2 n3; do
             limactl shell "$node" uname -r || true
             limactl shell "$node" grep -c ' upgrade ' /var/log/dpkg.log || true
