@@ -5,6 +5,23 @@
       - netcat-openbsd
     update_cache: true
 
+- name: Create the directory for changes to the service
+  ansible.builtin.file:
+    path: /etc/systemd/system/haproxy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep the maintenance state when HAProxy reloads
+  ansible.builtin.copy:
+    src: keep-state.conf
+    dest: /etc/systemd/system/haproxy.service.d/keep-state.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload HAProxy
+
 - name: Configure HAProxy
   ansible.builtin.template:
     src: haproxy.cfg.j2
