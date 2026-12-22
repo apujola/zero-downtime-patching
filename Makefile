@@ -36,6 +36,7 @@ before: $(VENV)/.ready
 
 after: $(VENV)/.ready
 	tests/measure.sh after ansible-playbook playbooks/patch.yml
+	tests/check.sh after
 
 lint: $(VENV)/.ready
 	yamllint --strict .
