@@ -1,0 +1,42 @@
+- name: Install the load balancer
+  hosts: loadbalancer
+  become: true
+  roles:
+    - haproxy
+
+- name: Build the cluster one server at a time
+  hosts: k3s_servers
+  become: true
+  serial: 1
+  roles:
+    - k3s_server
+
+- name: Fetch the credentials for the Kubernetes API
+  hosts: k3s_servers[0]
+  become: true
+  tasks:
+    - name: Copy the kubeconfig to this repository
+      ansible.builtin.fetch:
+        src: /etc/rancher/k3s/k3s.yaml
+        dest: "{{ lab_kubeconfig }}"
+        flat: true
+
+- name: Deploy the application
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - name: Keep the kubeconfig private
+      ansible.builtin.file:
+        path: "{{ lab_kubeconfig }}"
+        mode: "0600"
+
+    - name: Apply the manifests and wait for every replica
+      kubernetes.core.k8s:
+        kubeconfig: "{{ lab_kubeconfig }}"
+        src: "{{ playbook_dir }}/../app/manifests/podinfo.yaml"
+        state: present
+        wait: true
+        wait_timeout: 300

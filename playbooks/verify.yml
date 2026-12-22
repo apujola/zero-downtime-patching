@@ -1,0 +1,53 @@
+- name: Check that HAProxy sees every server as healthy
+  hosts: loadbalancer
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the server states
+      ansible.builtin.shell:
+        cmd: set -o pipefail; echo "show stat" | nc -N -U /run/haproxy/admin.sock | grep -E '^(app|api),n[0-9]'
+        executable: /bin/bash
+      register: verify_stat
+      changed_when: false
+      until: verify_stat.stdout_lines | select('search', ',UP,') | length == 2 * groups['k3s_servers'] | length
+      retries: 24
+      delay: 5
+
+- name: Check the cluster and the application from outside
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - name: Wait until every node is ready
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ lab_kubeconfig }}"
+        kind: Node
+        wait: true
+        wait_condition:
+          type: Ready
+        wait_timeout: 120
+      register: verify_nodes
+
+    - name: Check that every server runs etcd
+      ansible.builtin.assert:
+        that:
+          - verify_nodes.resources | length == groups['k3s_servers'] | length
+          - >-
+            verify_nodes.resources
+            | selectattr('metadata.labels', 'contains', 'node-role.kubernetes.io/etcd')
+            | length == groups['k3s_servers'] | length
+
+    - name: Request the application through the load balancer
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ app_port }}/"
+        return_content: true
+      loop: "{{ range(30) | list }}"
+      loop_control:
+        label: "request {{ item + 1 }}"
+      register: verify_requests
+
+    - name: Show which replicas answered
+      ansible.builtin.debug:
+        msg: "{{ verify_requests.results | map(attribute='json.hostname') | unique | sort }}"
