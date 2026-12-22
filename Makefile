@@ -35,8 +35,7 @@ before: $(VENV)/.ready
 	tests/measure.sh before ansible-playbook playbooks/reboot.yml
 
 after: $(VENV)/.ready
-	tests/measure.sh after ansible-playbook playbooks/patch.yml
-	tests/check.sh after
+	tests/after.sh
 
 test-failure: $(VENV)/.ready
 	tests/node_failure.sh

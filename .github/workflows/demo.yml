@@ -50,12 +50,12 @@ jobs:
         if: always()
         run: |
           {
-            echo '| Case | Requests | Failed | Not sent | Seconds |'
-            echo '|---|---|---|---|---|'
+            echo '| Case | Requests | Failed | Not sent | Seconds | Nodes patched |'
+            echo '|---|---|---|---|---|---|'
             for name in before after failure recovery; do
               [ -s "tests/results/$name.json" ] || continue
-              jq -r --arg name "$name" \
-                '"| \($name) | \(.requests) | \(.failed) | \(.not_sent) | \(.seconds) |"' "tests/results/$name.json"
+              jq -r --arg name "$name" '[$name, .requests, .failed, .not_sent, .seconds, .nodes_patched // "-"]
+                | "| " + (map(tostring) | join(" | ")) + " |"' "tests/results/$name.json"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Show details for troubleshooting

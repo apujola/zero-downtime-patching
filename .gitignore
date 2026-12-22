@@ -8,3 +8,4 @@ kubeconfig*
 *.pem
 *.key
 DESIGN.md
+tests/results/
