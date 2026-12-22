@@ -7,9 +7,7 @@ cd "$(dirname "$0")/.."
 
 broken=n2
 
-on() { limactl shell --workdir / "$1" sudo "${@:2}" < /dev/null; }
-boot_id() { on "$1" cat /proc/sys/kernel/random/boot_id; }
-boot_time() { on "$1" awk '/^btime/ {print $2}' /proc/stat; }
+source tests/nodes.sh
 servers() {
   echo "show stat" | limactl shell --workdir / lb sudo nc -N -U /run/haproxy/admin.sock \
     | awk -F, '/^(app|api),n/ {print $1 "/" $2 "=" $18}' | sort | paste -sd' ' -
@@ -29,18 +27,30 @@ expect "every node is in service at the start" "$all_up" "$(servers)"
 n1_boot=$(boot_id n1)
 n2_boot=$(boot_id n2)
 n3_boot=$(boot_id n3)
+n1_upgrades=$(upgrades n1)
+n3_upgrades=$(upgrades n3)
 
 # It keeps running now, but does not start again after the reboot.
 on "$broken" systemctl disable k3s
 
-if tests/measure.sh failure ansible-playbook playbooks/patch.yml --extra-vars patch_api_retries=36; then
+log=tests/results/failure.log
+rm -f "$log"
+if ANSIBLE_LOG_PATH=$log tests/measure.sh failure ansible-playbook playbooks/patch.yml --extra-vars patch_api_retries=36; then
   echo "FAILED: the run finished as if every node were healthy" >&2
   exit 1
 fi
 
-expect "n1 was patched before the failure" changed "$([ "$(boot_id n1)" = "$n1_boot" ] || echo changed)"
+expect "n1 was patched" yes "$([ "$(upgrades n1)" -gt "$n1_upgrades" ] && [ "$(pending n1)" -eq 0 ] && echo yes)"
+expect "n1 rebooted" changed "$([ "$(boot_id n1)" = "$n1_boot" ] || echo changed)"
 expect "n2 rebooted" changed "$([ "$(boot_id n2)" = "$n2_boot" ] || echo changed)"
-expect "n3 was not touched" "$n3_boot" "$(boot_id n3)"
+expect "the only failure was n2 not getting Kubernetes back" \
+  "n2: Wait until Kubernetes answers on this node" \
+  "$(awk '/TASK \[/ {sub(/.*TASK \[/, ""); sub(/\].*/, ""); task = $0}
+    /(fatal|failed): \[/ {sub(/.*(fatal|failed): \[/, ""); sub(/[] ].*/, ""); print $0 ": " task}' "$log")"
+expect "k3s is off on n2, as this test left it" "disabled inactive" \
+  "$(on n2 systemctl is-enabled k3s || true) $(on n2 systemctl is-active k3s || true)"
+expect "n3 did not reboot" "$n3_boot" "$(boot_id n3)"
+expect "n3 was not patched" "$n3_upgrades" "$(upgrades n3)"
 expect "only n2 is out of HAProxy" "$one_out" "$(servers)"
 expect "n2 is cordoned" true "$(on n1 k3s kubectl get node lima-n2 -o 'jsonpath={.spec.unschedulable}')"
 tests/check.sh failure
