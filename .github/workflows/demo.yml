@@ -1,4 +1,5 @@
-# Started by hand only: build the lab and measure both cases.
+# Started by hand only. Every job builds its own lab, so one result cannot
+# affect another and the failure test runs even if a measurement fails.
 name: demo
 
 on:
@@ -9,6 +10,15 @@ permissions:
 
 jobs:
   measure:
+    name: ${{ matrix.cases }} (${{ matrix.run }})
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: [after, before after]
+        run: [1, 2, 3]
+        include:
+          - cases: test-failure
+            run: 1
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -34,12 +44,8 @@ jobs:
           rm "$K6_ARCHIVE.tar.gz"
       - name: Build the lab
         run: make up
-      - name: Before, rebooting nodes with no preparation
-        run: make before
-      - name: After, patching nodes in order
-        run: make after
-      - name: One node does not come back
-        run: make test-failure
+      - name: Run the cases in order
+        run: make ${{ matrix.cases }}
       - name: Show the results
         if: always()
         run: |
@@ -56,6 +62,7 @@ jobs:
         if: always()
         run: |
           free -h
+          lscpu | grep 'Model name'
           limactl shell lb sudo journalctl -u haproxy --no-pager -o short-iso \
             | grep -E ' is (UP|DOWN|going) |/[0-9]+ 5[0-9][0-9] [0-9]+ - - ' | tail -n 30 || true
           for node in n1 n2 n3; do
