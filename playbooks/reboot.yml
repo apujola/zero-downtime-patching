@@ -1,0 +1,18 @@
+# The "before" case: reboot every node without telling anyone.
+- name: Reboot one node at a time with no preparation
+  hosts: k3s_servers
+  become: true
+  serial: 1
+  tasks:
+    - name: Wait until the cluster is whole
+      ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
+
+    - name: Reboot
+      ansible.builtin.reboot:
+
+- name: Leave the cluster whole
+  hosts: k3s_servers[0]
+  gather_facts: false
+  tasks:
+    - name: Wait until the cluster is whole
+      ansible.builtin.include_tasks: tasks/wait_for_cluster.yml

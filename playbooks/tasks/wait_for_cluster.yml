@@ -1,0 +1,35 @@
+- name: Wait until HAProxy sends traffic to every node
+  ansible.builtin.shell:
+    cmd: set -o pipefail; echo "show stat" | nc -N -U /run/haproxy/admin.sock | grep -E '^(app|api),n[0-9]'
+    executable: /bin/bash
+  delegate_to: "{{ groups['loadbalancer'] | first }}"
+  become: true
+  register: wait_stat
+  changed_when: false
+  until: wait_stat.stdout_lines | select('search', ',UP,') | length == 2 * groups['k3s_servers'] | length
+  retries: 60
+  delay: 5
+
+- name: Wait until every node is ready
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ lab_kubeconfig }}"
+    kind: Node
+    wait: true
+    wait_condition:
+      type: Ready
+    wait_timeout: 300
+  delegate_to: localhost
+  become: false
+
+- name: Wait until every replica of the application is available
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ lab_kubeconfig }}"
+    kind: Deployment
+    namespace: demo
+    name: podinfo
+  delegate_to: localhost
+  become: false
+  register: wait_app
+  until: wait_app.resources[0].status.availableReplicas | default(0) == wait_app.resources[0].spec.replicas
+  retries: 60
+  delay: 5

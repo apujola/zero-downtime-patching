@@ -1,0 +1,81 @@
+# The "after" case. If a step fails, Ansible stops before the next node and
+# this one stays out of HAProxy.
+- name: Patch one node at a time without dropping requests
+  hosts: k3s_servers
+  become: true
+  serial: 1
+  tasks:
+    - name: Wait until the cluster is whole
+      ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
+
+    - name: Take the node out of HAProxy once its connections finish
+      community.general.haproxy:
+        socket: /run/haproxy/admin.sock
+        backend: "{{ item }}"
+        host: "{{ inventory_hostname }}"
+        state: disabled
+        drain: true
+        wait: true
+        wait_interval: 1
+        wait_retries: 60
+        fail_on_not_found: true
+      loop: [app, api]
+      delegate_to: "{{ groups['loadbalancer'] | first }}"
+
+    - name: Move the application to other nodes
+      kubernetes.core.k8s_drain:
+        kubeconfig: "{{ lab_kubeconfig }}"
+        name: "{{ ansible_host }}"
+        state: drain
+        delete_options:
+          ignore_daemonsets: true
+          delete_emptydir_data: true
+          wait_timeout: 180
+      delegate_to: localhost
+      become: false
+
+    - name: Install the pending patches
+      ansible.builtin.apt:
+        upgrade: dist
+        update_cache: true
+        lock_timeout: 300
+
+    - name: Reboot
+      ansible.builtin.reboot:
+
+    - name: Wait until Kubernetes answers on this node
+      ansible.builtin.command: k3s kubectl get --raw /readyz
+      register: patch_api
+      until: patch_api.rc == 0
+      retries: 60
+      delay: 5
+      changed_when: false
+
+    - name: Check that the application answers through this node
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts['default_ipv4']['address'] }}:{{ app_node_port }}/readyz"
+      register: patch_app
+      until: patch_app.status == 200
+      retries: 60
+      delay: 2
+
+    - name: Let Kubernetes use the node again
+      kubernetes.core.k8s_drain:
+        kubeconfig: "{{ lab_kubeconfig }}"
+        name: "{{ ansible_host }}"
+        state: uncordon
+      delegate_to: localhost
+      become: false
+
+    - name: Put the node back in HAProxy
+      community.general.haproxy:
+        socket: /run/haproxy/admin.sock
+        backend: "{{ item }}"
+        host: "{{ inventory_hostname }}"
+        state: enabled
+        wait: true
+        wait_interval: 1
+        wait_retries: 60
+        fail_on_not_found: true
+      loop: [app, api]
+      delegate_to: "{{ groups['loadbalancer'] | first }}"
