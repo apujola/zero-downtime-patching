@@ -6,7 +6,7 @@ VENV := .venv
 export PATH := $(CURDIR)/$(VENV)/bin:$(PATH)
 export ANSIBLE_COLLECTIONS_PATH := $(CURDIR)/$(VENV)/collections
 
-.PHONY: up machines provision verify lint down
+.PHONY: up machines provision verify before after lint down
 
 up: machines provision verify
 
@@ -30,6 +30,12 @@ provision: $(VENV)/.ready
 
 verify: $(VENV)/.ready
 	ansible-playbook playbooks/verify.yml
+
+before: $(VENV)/.ready
+	tests/measure.sh before ansible-playbook playbooks/reboot.yml
+
+after: $(VENV)/.ready
+	tests/measure.sh after ansible-playbook playbooks/patch.yml
 
 lint: $(VENV)/.ready
 	yamllint --strict .
