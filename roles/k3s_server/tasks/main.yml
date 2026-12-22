@@ -67,8 +67,3 @@
   retries: 30
   delay: 5
   changed_when: false
-
-- name: Wait for the join token, which k3s writes after the API is up
-  ansible.builtin.wait_for:
-    path: /var/lib/rancher/k3s/server/token
-    timeout: 120
