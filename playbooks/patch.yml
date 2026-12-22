@@ -76,8 +76,10 @@
       when: wait_stat.stdout_lines | select('search', '^app,' ~ inventory_hostname ~ ',.*,MAINT') | length == 0
       delegate_to: "{{ groups['loadbalancer'] | first }}"
 
-    # The nodes keep Kubernetes API connections open for as long as they run, so
-    # waiting for them never ends. Close them, and they reconnect elsewhere.
+    # The k3s servers that joined through HAProxy keep that connection open for
+    # as long as they run, so waiting for it never ends. The module puts the node
+    # in maintenance first and closes the connections after, so they reconnect to
+    # another node.
     - name: Take the Kubernetes API out of HAProxy
       community.general.haproxy:
         socket: /run/haproxy/admin.sock
