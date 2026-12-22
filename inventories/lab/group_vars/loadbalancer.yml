@@ -1,2 +1,0 @@
-ansible_host: "lima-{{ inventory_hostname }}"
-ansible_ssh_common_args: "-F {{ lima_home }}/{{ inventory_hostname }}/ssh.config"
