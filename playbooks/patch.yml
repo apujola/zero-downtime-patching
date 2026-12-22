@@ -138,3 +138,14 @@
         fail_on_not_found: true
       loop: [app, api]
       delegate_to: "{{ groups['loadbalancer'] | first }}"
+
+# Every node is checked before the next one starts, so without this nobody
+# would check the last one.
+- name: Check the cluster after the last node
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Wait until the cluster is whole
+      ansible.builtin.include_tasks: tasks/wait_for_cluster.yml
+      vars:
+        wait_nodes: "{{ groups['k3s_servers'] }}"
