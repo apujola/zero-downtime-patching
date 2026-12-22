@@ -6,7 +6,33 @@ This project patches a three-node k3s cluster one node at a time while a load te
 
 ## Results
 
-The final measurement is still running. Every figure will be added here when it ends.
+Measured on commit [`061a1da`](https://github.com/apujola/zero-downtime-patching/commit/061a1da) in [one GitHub Actions run](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796), with a new lab for each row of the first table. These are all the results of that run.
+
+`before` reboots the nodes with no preparation. `after` patches and reboots them in order.
+
+| Run | Requests | Failed | Not sent | Seconds | Nodes patched |
+|---|---|---|---|---|---|
+| [before 1](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872531278) | 10,140 | 537 | 21 | 203 | - |
+| [before 2](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872531456) | 8,708 | 499 | 3 | 174 | - |
+| [before 3](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872531548) | 12,827 | 104 | 21 | 257 | - |
+| [after 1](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872530932) | 55,224 | 0 | 0 | 1,105 | 3 of 3 |
+| [after 2](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872531533) | 28,147 | 0 | 0 | 563 | 3 of 3 |
+| [after 3](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872531491) | 28,509 | 0 | 0 | 570 | 3 of 3 |
+
+Each node received 161 package upgrades. "Not sent" counts requests that the load test could not start on time because too many others were waiting.
+
+The failed-node test stops Kubernetes from starting on `n2` after its reboot:
+
+| Run | Requests | Failed | Not sent | Seconds |
+|---|---|---|---|---|
+| [n2 does not come back](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872531483) | 27,321 | 0 | 0 | 546 |
+| [second run, after the repair](https://github.com/apujola/zero-downtime-patching/actions/runs/51122776796/job/157872531483) | 15,260 | 0 | 0 | 305 |
+
+- The run patched `n1`, stopped at `n2` and did not touch `n3`.
+- `n2` stayed out of traffic, also after HAProxy reloaded.
+- After the repair, the second run started with `n2` and finished with all three nodes in service.
+
+This shows no lost requests in these runs. It does not prove that none can ever be lost. Durations vary because GitHub assigns runners with different processors.
 
 ## How it works
 
