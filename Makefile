@@ -1,5 +1,7 @@
 NODES := n1 n2 n3
 NODE_MEMORY ?= 2
+# ansible-core 2.22 needs Python 3.13 or newer.
+PYTHON ?= python3
 VENV := .venv
 export PATH := $(CURDIR)/$(VENV)/bin:$(PATH)
 export ANSIBLE_COLLECTIONS_PATH := $(CURDIR)/$(VENV)/collections
@@ -9,7 +11,7 @@ export ANSIBLE_COLLECTIONS_PATH := $(CURDIR)/$(VENV)/collections
 up: machines provision verify
 
 $(VENV)/.ready: requirements.txt requirements.yml
-	python3 -m venv $(VENV)
+	$(PYTHON) -m venv $(VENV)
 	$(VENV)/bin/pip install --quiet --requirement requirements.txt
 	$(VENV)/bin/ansible-galaxy collection install --requirements-file requirements.yml
 	touch $@
