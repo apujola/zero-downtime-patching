@@ -1,0 +1,16 @@
+minimumLimaVersion: 2.0.0
+base: template:_images/ubuntu-24.04
+cpus: 2
+memory: 2GiB
+disk: 10GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+networks:
+  - lima: user-v2
+portForwards:
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    proto: any
+    ignore: true
